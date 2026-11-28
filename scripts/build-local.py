@@ -54,10 +54,10 @@ class ResourceCheck(HTMLParser):
 
 def make_bundle():
     html = (DIST / "index.html").read_text(encoding="utf-8")
-    for name in ("styles.css", "themes.css"):
+    for name in ("styles.css", "themes.css", "layout.css"):
         css = (DIST / name).read_text(encoding="utf-8")
         # System fonts keep the file independent of Google Fonts.
-        css = re.sub(r"@import\s+url\([^;]+;\s*", "", css)
+        css = re.sub(r"(?m)^\s*@import\s+url\([^\n)]*\)\s*;\s*", "", css)
         if re.search(r"</style|@import|url\(", css, re.I):
             raise ValueError("Stylesheet needs additional resource bundling: " + name)
         html = html.replace('<link rel="stylesheet" href="' + name + '">', "<style>\n" + css + "\n</style>")
