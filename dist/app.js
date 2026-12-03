@@ -53,6 +53,7 @@ const unlocked=id=>isUnlocked(state,id);
 const moduleTasks=id=>tasks.filter(t=>t.module===id);
 const completedModules=()=>modules.filter(m=>moduleTasks(m.id).every(t=>state.completed.includes(t.id))).length;
 let route='path',currentTask=null,practiceTab='task',hintOpen=false,solutionOpen=false,filter='all',query='',busy=false;
+let advanceRoute = null;
 let worker=null,readyPromise=null,readyReject=null,engineReady=false,engineError=false,requestID=0,pending=null,timeout=null,initTimeout=null,runEpoch=0;
 let toastTimer;
 function toast(msg){const el=$('#toast');el.textContent=msg;el.classList.add('visible');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('visible'),4500);}
@@ -255,6 +256,7 @@ function renderProgress() {
     </section>`;
 }
 function renderPractice() {
+  advanceRoute = null;
   const t = tasks[currentTask];
   const m = modules[t.module];
   const group = moduleTasks(m.id);
@@ -304,7 +306,7 @@ function renderPractice() {
         </div>
         <div class="editor-actions">
           <button class="run-button" data-action="run" id="run-button">${icon('play')}Запустить</button>
-          <button class="check-button" data-action="check" id="check-button">Проверить решение</button>
+          <button class="check-button" data-action="submit-practice" id="check-button">Проверить решение</button>
         </div>
       </section>
     </div>`;
@@ -340,10 +342,47 @@ function stopRun(show=true){
   const p=pending;pending=null;if(p)p.reject(new Error('Выполнение остановлено.'));busy=false;
   if(show&&$('#output')){$('#output').className='output-body';$('#output').textContent='Выполнение остановлено. Проверь условие завершения цикла.';setBusyUI(false);setRuntimeStatus();}
 }
-function setBusyUI(value){const run=$('#run-button'),check=$('#check-button');if(!run||!check)return;run.innerHTML=value?`${icon('close')}Остановить`:`${icon('play')}Запустить`;run.dataset.action=value?'stop':'run';check.disabled=value;check.innerHTML=value?'<span class="spinner"></span> Проверяем…':'Проверить решение';$('#code-editor').readOnly=value;document.querySelectorAll('[data-action="reset-code"],[data-action="download-code"]').forEach(el=>el.disabled=value);}
+function updatePracticeAction(mode) {
+  const check = $('#check-button');
+  check.setAttribute('aria-disabled', String(busy));
+  check.classList.toggle('advance-ready', Boolean(advanceRoute));
+  if (busy && mode === 'check') {
+    check.innerHTML = '<span class="spinner" aria-hidden="true"></span> Проверяем…';
+  } else {
+    check.textContent = advanceRoute === 'progress' ? 'Мой результат' :
+      advanceRoute ? 'Следующая задача' : 'Проверить решение';
+  }
+}
+
+function setBusyUI(value, mode) {
+  const run = $('#run-button');
+  run.innerHTML = value ? `${icon('close')}Остановить` : `${icon('play')}Запустить`;
+  run.dataset.action = value ? 'stop' : 'run';
+  updatePracticeAction(mode);
+  $('#code-editor').readOnly = value;
+  document.querySelectorAll('[data-action="reset-code"],[data-action="download-code"]')
+    .forEach(el => el.disabled = value);
+}
+
+function submitPractice() {
+  if (busy) return;
+  if (advanceRoute) navigate(advanceRoute);
+  else execute('check');
+}
+
+function saveDraft() {
+  state.drafts[currentTask] = $('#code-editor').value;
+  if (advanceRoute) {
+    advanceRoute = null;
+    updatePracticeAction();
+  }
+  save();
+  syncLines();
+}
+
 async function execute(mode){
   if(busy)return;const epoch=++runEpoch,id=currentTask,t=tasks[id],code=$('#code-editor').value;if(!code.trim()){toast('Напиши немного кода, и можно запускать.');return;}
-  busy=true;setBusyUI(true);const out=$('#output');out.className='output-body output-placeholder';out.innerHTML=`<span class="loading-text"><span class="spinner"></span>${engineReady?'Выполняем код…':'Загружаем Python. Первый запуск может занять немного времени…'}</span>`;$('#test-results').innerHTML='';$('#success-area').innerHTML='';
+  busy=true;setBusyUI(true, mode);const out=$('#output');out.className='output-body output-placeholder';out.innerHTML=`<span class="loading-text"><span class="spinner"></span>${engineReady?'Выполняем код…':'Загружаем Python. Первый запуск может занять немного времени…'}</span>`;$('#test-results').innerHTML='';$('#success-area').innerHTML='';
   out.closest('.console-scroll').scrollTop = 0;
   const payload={code,mode,input:$('#stdin')?.value??'',tests:t.tests,required:t.required,syntax:t.syntax};
   try{
@@ -367,8 +406,8 @@ async function execute(mode){
         const miniNav=$('.module-mini-nav');if(miniNav)miniNav.lastElementChild.textContent='Решено ✓';
         const finished=state.completed.length===tasks.length;
         const moduleDone=moduleTasks(t.module).every(x=>state.completed.includes(x.id));
-        const next=nextId();
-        $('#success-area').innerHTML=`<div class="success-banner">${icon('checkcircle')}<div><strong>${finished?'Весь маршрут пройден!':moduleDone?'Модуль пройден!':'Отличная работа!'}</strong><p>${first?`+${t.xp} XP · `:''}${finished?'Ты освоил основы Python.':moduleDone?'Следующая тема уже открыта.':'Ещё один маленький шаг вперёд.'}</p></div><button class="primary" ${finished?'data-route="progress"':`data-task="${next}"`}>${finished?'Мой результат':'Дальше'}${icon('arrow')}</button></div>`;
+        advanceRoute = finished ? 'progress' : `practice/${nextId()}`;
+        $('#success-area').innerHTML=`<div class="success-banner">${icon('checkcircle')}<div><strong>${finished?'Весь маршрут пройден!':moduleDone?'Модуль пройден!':'Отличная работа!'}</strong><p>${first?`+${t.xp} XP · `:''}${finished?'Ты освоил основы Python.':moduleDone?'Следующая тема уже открыта.':'Задача решена.'}</p></div></div>`;
       }
     }
   }catch(error){if(epoch===runEpoch&&currentTask===id&&route==='practice'){out.className='output-body error';out.textContent=error.message;}}
@@ -419,10 +458,10 @@ document.addEventListener('click',event=>{
   if(action==='solution'){if(solutionOpen){solutionOpen=false;renderProblem();}else if(state.completed.includes(currentTask)||state.solutions.includes(currentTask)){solutionOpen=true;renderProblem();}else confirmDialog('Подсмотреть решение?','Сначала попробуй подсказку: так больше шансов разобраться самому. Если застрял, можно изучить готовый пример.','show-solution','Показать решение');}
   if(action==='show-solution'){state.solutions.push(currentTask);save();solutionOpen=true;$('#dialog').close();renderProblem();}
   if(action==='run')execute('run');
-  if(action==='check')execute('check');
+  if(action==='submit-practice')submitPractice();
   if(action==='stop')stopRun();
   if(action==='reset-code')confirmDialog('Начать код заново?','Текущий черновик этой задачи заменится начальным кодом. Пройденная задача останется в прогрессе.','confirm-reset-code','Начать заново');
-  if(action==='confirm-reset-code'){$('#code-editor').value=tasks[currentTask].starter;state.drafts[currentTask]=tasks[currentTask].starter;save();syncLines();$('#dialog').close();toast('Можно попробовать другой подход.');}
+  if(action==='confirm-reset-code'){$('#code-editor').value=tasks[currentTask].starter;saveDraft();$('#dialog').close();toast('Можно попробовать другой подход.');}
   if(action==='download-code')download(`pylearn-task-${currentTask+1}.py`,$('#code-editor').value);
   if(action==='export')download('pylearn-progress.json',JSON.stringify({format:'pylearn-v2',savedAt:new Date().toISOString(),...state},null,2),'application/json');
   if(action==='import')$('#import-file').click();
@@ -437,12 +476,15 @@ document.addEventListener('change', event => {
     renderTaskRows();
   }
 });
-document.addEventListener('input',event=>{const el=event.target;if(el.id==='code-editor'){state.drafts[currentTask]=el.value;save();syncLines();}if(el.id==='task-search'){query=el.value;renderTaskRows();}if(el.id==='global-search')renderSearch(el.value);});
+document.addEventListener('input',event=>{const el=event.target;if(el.id==='code-editor')saveDraft();if(el.id==='task-search'){query=el.value;renderTaskRows();}if(el.id==='global-search')renderSearch(el.value);});
 document.addEventListener('change',async event=>{if(event.target.id!=='import-file')return;const file=event.target.files?.[0];if(!file)return;try{if(file.size>2000000)throw Error('Файл слишком большой.');const raw=JSON.parse(await file.text());if(!['pylearn-v1','pylearn-v2'].includes(raw.format)||!Array.isArray(raw.completed))throw Error('Это не файл прогресса PYlearn.');importedState=validateState(raw);confirmDialog('Загрузить сохранённый прогресс?',`В файле ${importedState.completed.length} решённых задач. Текущий прогресс и черновики в этом браузере будут заменены.`,'confirm-import','Загрузить');}catch(error){toast(error.message||'Не удалось прочитать файл.');}event.target.value='';});
 document.addEventListener('keydown',event=>{
-  if(event.target.id==='code-editor'&&event.key==='Tab'){event.preventDefault();const ta=event.target,start=ta.selectionStart,end=ta.selectionEnd;ta.setRangeText('    ',start,end,'end');state.drafts[currentTask]=ta.value;save();syncLines();}
-  if(event.target.id==='code-editor'&&event.key==='Enter'&&!event.ctrlKey&&!event.metaKey){event.preventDefault();const ta=event.target,before=ta.value.slice(0,ta.selectionStart),line=before.split('\n').pop(),indent=line.match(/^ */)[0]+(line.trimEnd().endsWith(':')?'    ':'');ta.setRangeText('\n'+indent,ta.selectionStart,ta.selectionEnd,'end');state.drafts[currentTask]=ta.value;save();syncLines();}
-  if((event.ctrlKey||event.metaKey)&&event.key==='Enter'&&route==='practice'&&!document.querySelector('dialog[open]')){event.preventDefault();execute('check');}
+  if(event.target.id==='code-editor'&&!event.target.readOnly&&event.key==='Tab'&&!event.shiftKey){event.preventDefault();const ta=event.target,start=ta.selectionStart,end=ta.selectionEnd;ta.setRangeText('    ',start,end,'end');saveDraft();}
+  if(event.target.id==='code-editor'&&!event.target.readOnly&&event.key==='Enter'&&!event.ctrlKey&&!event.metaKey){event.preventDefault();const ta=event.target,before=ta.value.slice(0,ta.selectionStart),line=before.split('\n').pop(),indent=line.match(/^ */)[0]+(line.trimEnd().endsWith(':')?'    ':'');ta.setRangeText('\n'+indent,ta.selectionStart,ta.selectionEnd,'end');saveDraft();}
+  if((event.ctrlKey||event.metaKey)&&event.key==='Enter'&&route==='practice'&&!document.querySelector('dialog[open]')){
+    event.preventDefault();
+    if (!event.repeat) submitPractice();
+  }
   if(event.key==='/'&&!['INPUT','TEXTAREA'].includes(event.target.tagName)&&!document.querySelector('dialog[open]')){event.preventDefault();searchDialog();}
   if(event.key==='Escape' && !document.querySelector('dialog[open]') && $('.sidebar').classList.contains('mobile-open')) setMenuOpen(false, true);
 });
